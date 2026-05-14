@@ -1,0 +1,11 @@
+node_modules
+dist
+.angular
+Dockerfile
+.git
+.gitignore
+npm-debug.log
+.env
+src/**/*.spec.ts
+**/node_modules
+**/dist

@@ -46,10 +46,45 @@ namespace ChineseSaleApi.Services
                 UserName = createdUser.UserName,
                 Name = createdUser.Name,
                 Phone = createdUser.Phone,
-
             };
             return userDto;
         }
+
+        public async Task<LoginResponseDto> RegisterAndAuthenticateAsync(UserDto createDto)
+        {
+            if (await _repo.EmailExistsAsync(createDto.UserName))
+            {
+                throw new ArgumentException($"Email {createDto.UserName} is already registered.");
+            }
+
+            var user = new User
+            {
+                Name = createDto.Name,
+                UserName = createDto.UserName,
+                PasswordHash = HashPassword(createDto.Password),
+                Phone = createDto.Phone,
+                Role = UserStatus.User
+            };
+
+            var createdUser = await _repo.CreateAsync(user);
+            var durationMinutes = _configuration.GetValue<int>("JwtSettings:DurationInMinutes", 60);
+            var token = _tokenService.GenerateToken(createdUser.Id, createdUser.UserName, createdUser.Name, createdUser.Phone, createdUser.Role.ToString());
+
+            return new LoginResponseDto
+            {
+                Token = token,
+                TokenType = "Bearer",
+                ExpiresIn = durationMinutes * 60,
+                Role = createdUser.Role,
+                User = new BuyerDetailDto
+                {
+                    UserName = createdUser.UserName,
+                    Name = createdUser.Name,
+                    Phone = createdUser.Phone,
+                }
+            };
+        }
+
         private static string HashPassword(string password)
         {
             return Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(password));
@@ -73,20 +108,19 @@ namespace ChineseSaleApi.Services
             }
 
             var token = _tokenService.GenerateToken(user.Id, user.UserName, user.Name, user.Phone, user.Role.ToString());
-            var expiryMinutes = _configuration.GetValue<int>("JwtSettings:ExpiryMinutes", 60);
+            var durationMinutes = _configuration.GetValue<int>("JwtSettings:DurationInMinutes", 60);
 
             return new LoginResponseDto
             {
                 Token = token,
                 TokenType = "Bearer",
-                ExpiresIn = expiryMinutes * 60,
-                 Role = user.Role     ,       
+                ExpiresIn = durationMinutes * 60,
+                Role = user.Role,
                 User = new BuyerDetailDto
                 {
                     UserName = user.UserName,
                     Name = user.Name,
                     Phone = user.Phone,
-
                 }
             };
         }

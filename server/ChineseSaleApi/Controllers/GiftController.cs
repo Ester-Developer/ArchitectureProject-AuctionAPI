@@ -3,13 +3,14 @@ using ChineseSaleApi.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace ChineseSaleApi.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
     [Authorize(Roles = "Admin")]
-
+    [EnableRateLimiting("SlidingWindowPolicy")]
     public class GiftController : ControllerBase
     {
         private readonly IGiftService _service;

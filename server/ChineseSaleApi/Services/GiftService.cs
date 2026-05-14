@@ -2,23 +2,45 @@
 using ChineseSaleApi.Models;
 using ChineseSaleApi.Repositories;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Distributed;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 
 namespace ChineseSaleApi.Services
 {
     public class GiftService : IGiftService
     {
+        private const string GiftsCacheKey = "Gifts_All";
         private readonly IGiftRepository _repo;
-        public GiftService(IGiftRepository repo)
+        private readonly IDistributedCache _cache;
+        private readonly IConfiguration _configuration;
+
+        public GiftService(IGiftRepository repo, IDistributedCache cache, IConfiguration configuration)
         {
             _repo = repo;
+            _cache = cache;
+            _configuration = configuration;
         }
 
-        //get all gifts
-        //get all gifts
         public async Task<List<GiftDto>> GetAllGiftsAsync()
         {
+            var cached = await _cache.GetStringAsync(GiftsCacheKey);
+            if (!string.IsNullOrEmpty(cached))
+            {
+                try
+                {
+                    var cachedList = JsonSerializer.Deserialize<List<GiftDto>>(cached);
+                    if (cachedList != null)
+                        return cachedList;
+                }
+                catch
+                {
+                    // ignore deserialization errors and continue to reload cache
+                }
+            }
+
             var gifts = await _repo.GetAllGiftsAsync();
-            return gifts.Select(d => new GiftDto
+            var result = gifts.Select(d => new GiftDto
             {
                 Name = d.Name,
                 TicketCost = d.TicketCost,
@@ -27,19 +49,29 @@ namespace ChineseSaleApi.Services
                 Id = d.Id,
                 Category = new CategoryDto
                 {
-                    Id = d.Category.Id,
+                    Id = d.Category?.Id ?? 0,
                     Name = d.Category?.Name ?? string.Empty
                 },
                 Donor = new DonorDto
                 {
-                    Id = d.Donor.Id,
-                    Name = d.Donor.Name,
-                    Email = d.Donor.Email
+                    Id = d.Donor?.Id ?? 0,
+                    Name = d.Donor?.Name ?? string.Empty,
+                    Email = d.Donor?.Email ?? string.Empty
                 }
-
             }).ToList();
+
+            var ttlMinutes = _configuration.GetValue<int?>("CacheSettings:RedisTTLMinutes") ?? 10;
+            var options = new DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(ttlMinutes)
+            };
+
+            var serialized = JsonSerializer.Serialize(result);
+            await _cache.SetStringAsync(GiftsCacheKey, serialized, options);
+
+            return result;
         }
-        //add gift
+
         public async Task AddGiftAsync(AddGiftDto giftDto)
         {
             if (!await _repo.DonorExistsAsync(giftDto.DonorId))
@@ -58,9 +90,9 @@ namespace ChineseSaleApi.Services
             };
 
             await _repo.AddGiftAsync(gift);
+            await _cache.RemoveAsync(GiftsCacheKey);
         }
 
-//update gift
         public async Task UpdateGiftAsync(int id, AddGiftDto giftDto)
         {
             var gift = await _repo.GetGiftByIdAsync(id);
@@ -80,22 +112,19 @@ namespace ChineseSaleApi.Services
             gift.DonorId = giftDto.DonorId;
 
             await _repo.SaveChangesAsync();
+            await _cache.RemoveAsync(GiftsCacheKey);
         }
 
-
-        //delete gift
         public async Task DeleteGiftByIdAsync(int id)
         {
-
             var exists = await _repo.GiftFindAsync(id);
             if (exists == null)
                 throw new KeyNotFoundException($"Gift with ID {id} not found.");
 
             await _repo.DeleteGiftAsync(exists);
-
+            await _cache.RemoveAsync(GiftsCacheKey);
         }
 
-        //add picture to gift
         public async Task AddPictureToGiftAsync(int giftId, IFormFile? picture)
         {
             var gift = await _repo.GiftFindAsync(giftId);
@@ -105,7 +134,7 @@ namespace ChineseSaleApi.Services
 
             if (picture == null || picture.Length == 0)
                 throw new ArgumentException("No file uploaded.");
-            // שמירה לתיקייה (wwwroot/images)
+
             var ext = Path.GetExtension(picture.FileName);
             var fileName = $"{Guid.NewGuid()}{ext}";
 
@@ -117,16 +146,15 @@ namespace ChineseSaleApi.Services
             await picture.CopyToAsync(stream);
 
             var pictureUrl = $"/images/{fileName}";
-
             await _repo.AddPictureToGiftAsync(gift, pictureUrl);
         }
 
-        //get donor by gift id
         public async Task<DonorDto> GetDonorByGiftIdAsync(int giftId)
         {
             var donor = await _repo.GetDonorByGiftIdAsync(giftId);
             if (donor == null)
                 throw new KeyNotFoundException($"Donor for Gift ID {giftId} not found.");
+
             return new DonorDto
             {
                 Name = donor.Name,
@@ -134,14 +162,12 @@ namespace ChineseSaleApi.Services
             };
         }
 
-        //search gifts
-  
-//search gifts
         public async Task<List<GiftDto>> SearchGiftsAsync(SearchGiftDto parameter)
         {
             var gifts = await _repo.SearchGiftsAsync(parameter);
             if (gifts == null || !gifts.Any())
-                return [];
+                return new List<GiftDto>();
+
             return gifts.Select(d => new GiftDto
             {
                 Name = d.Name,
@@ -150,9 +176,8 @@ namespace ChineseSaleApi.Services
                 PictureUrl = d.PictureUrl,
                 Id = d.Id,
                 Category = new CategoryDto
-
                 {
-                    Id = d.Id,
+                    Id = d.Category?.Id ?? 0,
                     Name = d.Category?.Name ?? string.Empty
                 },
                 Donor = new DonorDto

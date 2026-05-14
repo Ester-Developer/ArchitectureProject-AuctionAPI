@@ -1,0 +1,4 @@
+2026-05-14 10:57:31.274 +03:00 [INF] Starting Store API application {}
+2026-05-14 10:57:31.993 +03:00 [INF] Store API is now running {}
+2026-05-14 14:44:54.460 +03:00 [INF] Starting Store API application {}
+2026-05-14 14:44:54.992 +03:00 [INF] Store API is now running {}

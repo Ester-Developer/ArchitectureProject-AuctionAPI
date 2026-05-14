@@ -5,6 +5,7 @@ namespace ChineseSaleApi.Services
     public interface IUserService
     {
         public Task<BuyerDetailDto> CreateUserAsync(UserDto createDto);
+        public Task<LoginResponseDto> RegisterAndAuthenticateAsync(UserDto createDto);
         public Task<LoginResponseDto?> AuthenticateAsync(LoginRequestDto userDto);
         public Task<List<UserGiftDto>> GetAllGiftsAsync();
         public Task<List<UserGiftDto>> SortingGiftsAsync(string? sortParam);

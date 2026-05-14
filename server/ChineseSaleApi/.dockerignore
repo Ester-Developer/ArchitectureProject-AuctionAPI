@@ -1,0 +1,17 @@
+bin
+obj
+.vs
+.git
+.gitignore
+*.md
+*.user
+*.log
+node_modules
+client
+dist
+Dockerfile
+**/node_modules
+**/bin
+**/obj
+.env
+appsettings.Development.json

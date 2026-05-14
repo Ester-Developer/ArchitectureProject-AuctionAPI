@@ -13,26 +13,26 @@ namespace ChineseSaleApi.Controllers
     [AllowAnonymous]
     public class AuthController : ControllerBase
     {
-
         private readonly IUserService _service;
         private readonly ILogger<AuthController> _logger;
+
         public AuthController(IUserService service, ILogger<AuthController> logger)
         {
             _service = service;
             _logger = logger;
         }
 
-
         //POST /api/Auth/Register
         [HttpPost]
         [Route("Register")]
-        public async Task<ActionResult<BuyerDetailDto>> Register([FromBody] UserDto CreateUser)
+        public async Task<ActionResult<LoginResponseDto>> Register([FromBody] UserDto CreateUser)
         {
             try
             {
                 _logger.LogInformation("Registering user with email: {Email}", CreateUser.UserName);
-                var user = await _service.CreateUserAsync(CreateUser);
-                return Ok(user);
+                var loginResponse = await _service.RegisterAndAuthenticateAsync(CreateUser);
+                AppendJwtCookie(loginResponse.Token, loginResponse.ExpiresIn);
+                return Ok(loginResponse);
             }
             catch (ArgumentException ex)
             {
@@ -52,6 +52,7 @@ namespace ChineseSaleApi.Controllers
             try
             {
                 var loginResponse = await _service.AuthenticateAsync(loginDto);
+                AppendJwtCookie(loginResponse.Token, loginResponse.ExpiresIn);
                 return Ok(loginResponse);
             }
             catch (KeyNotFoundException ex)
@@ -68,8 +69,18 @@ namespace ChineseSaleApi.Controllers
             }
         }
 
+        private void AppendJwtCookie(string token, int expiresInSeconds)
+        {
+            var cookieOptions = new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = true,
+                SameSite = SameSiteMode.Strict,
+                Expires = DateTime.UtcNow.AddSeconds(expiresInSeconds)
+            };
 
-
+            Response.Cookies.Append("jwt_token", token, cookieOptions);
+        }
     }
 }
 

@@ -4,12 +4,14 @@ using ChineseSaleApi.Repositories;
 using ChineseSaleApi.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 using Serilog;
 using System.Security.Claims;
 using System.Text;
+using System.Threading.RateLimiting;
 
 // Configure Serilog
 
@@ -30,7 +32,6 @@ try
     var builder = WebApplication.CreateBuilder(args);
 
     builder.Services.AddEndpointsApiExplorer();
-    builder.Services.AddSwaggerGen();
     builder.Services.AddSwaggerGen(c =>
     {
         c.SwaggerDoc("v1", new OpenApiInfo
@@ -39,14 +40,12 @@ try
             Version = "v1"
         });
 
-        c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
+        c.AddSecurityDefinition("cookieAuth", new OpenApiSecurityScheme
         {
-            Name = "Authorization",              
-            Type = SecuritySchemeType.Http,      
-            Scheme = "bearer",                    
-            BearerFormat = "JWT",                 
-            In = ParameterLocation.Header,         
-            Description = " Bearer {token}"
+            Name = "jwt_token",
+            Type = SecuritySchemeType.ApiKey,
+            In = ParameterLocation.Cookie,
+            Description = "JWT authentication using the jwt_token HttpOnly cookie."
         });
 
         c.AddSecurityRequirement(new OpenApiSecurityRequirement
@@ -57,7 +56,7 @@ try
                     Reference = new OpenApiReference
                     {
                         Type = ReferenceType.SecurityScheme,
-                        Id = "Bearer"             
+                        Id = "cookieAuth"
                     }
                 },
                 Array.Empty<string>()
@@ -82,7 +81,7 @@ try
 
     // Configure JWT Authentication
     var jwtSettings = builder.Configuration.GetSection("JwtSettings");
-    var secretKey = jwtSettings["SecretKey"] ?? throw new InvalidOperationException("JWT SecretKey is not configured");
+    var secretKey = jwtSettings["Key"] ?? throw new InvalidOperationException("JWT Key is not configured");
 
     builder.Services.AddAuthentication(options =>
     {
@@ -108,6 +107,15 @@ try
 
         options.Events = new JwtBearerEvents
         {
+            OnMessageReceived = context =>
+            {
+                if (context.Request.Cookies.TryGetValue("jwt_token", out var token))
+                {
+                    context.Token = token;
+                }
+                return Task.CompletedTask;
+            },
+
             OnChallenge = context =>
             {
                 context.HandleResponse();
@@ -147,6 +155,55 @@ try
 
     builder.Services.AddAuthorization();
 
+    // Register Redis distributed cache using connection string named 'RedisConnection'
+    builder.Services.AddStackExchangeRedisCache(options =>
+    {
+        options.Configuration = builder.Configuration.GetConnectionString("RedisConnection");
+        options.InstanceName = "ChineseSaleApi_";
+    });
+
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+        {
+            var clientId = httpContext.User?.Identity?.IsAuthenticated == true
+                ? httpContext.User.Identity.Name ?? httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous"
+                : httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
+
+            return RateLimitPartition.GetSlidingWindowLimiter(clientId, _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 100,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 5,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+        });
+
+        options.AddPolicy("SlidingWindowPolicy", httpContext =>
+        {
+            var clientId = httpContext.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
+            return RateLimitPartition.GetSlidingWindowLimiter(clientId, _ => new SlidingWindowRateLimiterOptions
+            {
+                PermitLimit = 100,
+                Window = TimeSpan.FromMinutes(1),
+                SegmentsPerWindow = 5,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+        });
+
+        options.OnRejected = async (context, cancellationToken) =>
+        {
+            context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+            context.HttpContext.Response.ContentType = "application/json";
+            await context.HttpContext.Response.WriteAsJsonAsync(new
+            {
+                message = "Too many requests. Please try again later."
+            }, cancellationToken);
+        };
+    });
+
     builder.Services.AddControllers()
         .AddJsonOptions(options =>
         {
@@ -180,7 +237,7 @@ try
     }
 
     app.UseRequestLogging();
-    app.UseRateLimiting();
+    app.UseRateLimiter();
 
     if (app.Environment.IsDevelopment())
     {
