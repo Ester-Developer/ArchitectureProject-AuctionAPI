@@ -227,6 +227,19 @@ try
     {
         app.UseDeveloperExceptionPage();
     }
+    else
+    {
+        app.UseExceptionHandler(exceptionHandlerApp =>
+        {
+            exceptionHandlerApp.Run(async context =>
+            {
+                context.Response.StatusCode = Microsoft.AspNetCore.Http.StatusCodes.Status500InternalServerError;
+                context.Response.ContentType = "application/json";
+                var payload = System.Text.Json.JsonSerializer.Serialize(new { error = "An unexpected error occurred." });
+                await context.Response.WriteAsync(payload);
+            });
+        });
+    }
 
 
     app.UseCors("CorsPolicy");
